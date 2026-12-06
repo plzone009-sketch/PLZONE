@@ -1,13 +1,154 @@
-const { Client, GatewayIntentBits, Events } = require('discord.js');
+
+const {
+  Client,
+  GatewayIntentBits,
+  Events,
+  REST,
+  Routes,
+  SlashCommandBuilder,
+  PermissionFlagsBits
+} = require('discord.js');
+
+const TOKEN = process.env.DISCORD_TOKEN;
+const CLIENT_ID = process.env.CLIENT_ID;
+const GUILD_ID = process.env.GUILD_ID;
+
+if (!TOKEN || !CLIENT_ID || !GUILD_ID) {
+  throw new Error('Brakuje DISCORD_TOKEN, CLIENT_ID lub GUILD_ID!');
+}
+
+const commands = [
+  new SlashCommandBuilder()
+    .setName('mute')
+    .setDescription('Wycisz użytkownika')
+    .addUserOption(o =>
+      o.setName('uzytkownik')
+        .setDescription('Kogo wyciszyć?')
+        .setRequired(true))
+    .addIntegerOption(o =>
+      o.setName('minuty')
+        .setDescription('Czas wyciszenia w minutach')
+        .setMinValue(1)
+        .setMaxValue(40320)
+        .setRequired(true))
+    .addStringOption(o =>
+      o.setName('powod')
+        .setDescription('Powód wyciszenia')),
+
+  new SlashCommandBuilder()
+    .setName('ban')
+    .setDescription('Zbanuj użytkownika')
+    .addUserOption(o =>
+      o.setName('uzytkownik')
+        .setDescription('Kogo zbanować?')
+        .setRequired(true))
+    .addStringOption(o =>
+      o.setName('powod')
+        .setDescription('Powód bana')),
+
+  new SlashCommandBuilder()
+    .setName('reklama')
+    .setDescription('Wyślij reklamę na kanał')
+    .addStringOption(o =>
+      o.setName('tresc')
+        .setDescription('Treść reklamy')
+        .setRequired(true)),
+
+  new SlashCommandBuilder()
+    .setName('info')
+    .setDescription('Informacje o PLZONE BOT')
+].map(command => command.toJSON());
 
 const client = new Client({
-  intents: [
-    GatewayIntentBits.Guilds
-  ]
+  intents: [GatewayIntentBits.Guilds]
 });
 
-client.once(Events.ClientReady, (bot) => {
+client.once(Events.ClientReady, bot => {
   console.log(`PLZONE BOT działa jako ${bot.user.tag}!`);
 });
 
-client.login(process.env.DISCORD_TOKEN);
+client.on(Events.InteractionCreate, async interaction => {
+  if (!interaction.isChatInputCommand()) return;
+
+  try {
+    const name = interaction.commandName;
+
+    if (name === 'info') {
+      return interaction.reply({
+        content: '💜 Jestem PLZONE BOT! Działam na serwerze PLZONE.',
+        ephemeral: true
+      });
+    }
+
+    if (name === 'mute') {
+      if (!interaction.memberPermissions.has(PermissionFlagsBits.ModerateMembers)) {
+        return interaction.reply({ content: 'Nie masz uprawnień do wyciszania!', ephemeral: true });
+      }
+
+      const user = interaction.options.getUser('uzytkownik');
+      const minutes = interaction.options.getInteger('minuty');
+      const reason = interaction.options.getString('powod') || 'Brak podanego powodu';
+
+      const member = await interaction.guild.members.fetch(user.id);
+
+      await member.timeout(minutes * 60 * 1000, reason);
+
+      return interaction.reply(`🔇 ${user.tag} został wyciszony na ${minutes} minut. Powód: ${reason}`);
+    }
+
+    if (name === 'ban') {
+      if (!interaction.memberPermissions.has(PermissionFlagsBits.BanMembers)) {
+        return interaction.reply({ content: 'Nie masz uprawnień do banowania!', ephemeral: true });
+      }
+
+      const user = interaction.options.getUser('uzytkownik');
+      const reason = interaction.options.getString('powod') || 'Brak podanego powodu';
+
+      await interaction.guild.members.ban(user.id, { reason });
+
+      return interaction.reply(`🔨 ${user.tag} został zbanowany. Powód: ${reason}`);
+    }
+
+    if (name === 'reklama') {
+      if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
+        return interaction.reply({ content: 'Nie masz uprawnień do publikowania reklam!', ephemeral: true });
+      }
+
+      const text = interaction.options.getString('tresc');
+
+      return interaction.reply({
+        content: `📢 **REKLAMA PLZONE**\n\n${text}`,
+        allowedMentions: { parse: [] }
+      });
+    }
+
+  } catch (error) {
+    console.error(error);
+
+    const message = {
+      content: '❌ Wystąpił błąd podczas wykonywania komendy.',
+      ephemeral: true
+    };
+
+    if (interaction.replied || interaction.deferred) {
+      await interaction.followUp(message);
+    } else {
+      await interaction.reply(message);
+    }
+  }
+});
+
+async function startBot() {
+  const rest = new REST({ version: '10' }).setToken(TOKEN);
+
+  await rest.put(
+    Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID),
+    { body: commands }
+  );
+
+  console.log('Komendy PLZONE zostały zarejestrowane!');
+
+  await client.login(TOKEN);
+}
+
+startBot().catch(console.error);
