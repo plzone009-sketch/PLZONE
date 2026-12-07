@@ -30,7 +30,6 @@ if (!TOKEN || !CLIENT_ID || !GUILD_ID) {
 
 const PURPLE = 0xA020F0;
 const XP_FILE = path.join(__dirname, 'xp-data.json');
-const WELCOME_FILE = path.join(__dirname, 'welcome-config.json');
 
 const XP_COOLDOWN = 60 * 1000;
 const XP_MIN = 5;
@@ -40,27 +39,12 @@ const XP_PER_LEVEL = 100;
 const cooldowns = new Map();
 
 let xpData = {};
-let welcomeConfig = {};
-
-// ======================================
-// WCZYTYWANIE DANYCH
-// ======================================
 
 if (fs.existsSync(XP_FILE)) {
   try {
     xpData = JSON.parse(fs.readFileSync(XP_FILE, 'utf8'));
   } catch (error) {
-    console.error('Nie udało się odczytać danych XP:', error);
-  }
-}
-
-if (fs.existsSync(WELCOME_FILE)) {
-  try {
-    welcomeConfig = JSON.parse(
-      fs.readFileSync(WELCOME_FILE, 'utf8')
-    );
-  } catch (error) {
-    console.error('Nie udało się odczytać ustawień powitań:', error);
+    console.error('Nie udało się odczytać danych:', error);
   }
 }
 
@@ -70,13 +54,6 @@ if (fs.existsSync(WELCOME_FILE)) {
 
 function saveXP() {
   fs.writeFileSync(XP_FILE, JSON.stringify(xpData, null, 2));
-}
-
-function saveWelcomeConfig() {
-  fs.writeFileSync(
-    WELCOME_FILE,
-    JSON.stringify(welcomeConfig, null, 2)
-  );
 }
 
 function getUserData(guildId, userId) {
@@ -91,6 +68,7 @@ function getUserData(guildId, userId) {
 
   const data = xpData[guildId][userId];
 
+  // Zachowanie zgodności ze starymi zapisami XP
   if (typeof data.xp !== 'number') data.xp = 0;
   if (typeof data.messages !== 'number') data.messages = 0;
 
@@ -228,17 +206,7 @@ const commands = [
   new SlashCommandBuilder()
     .setName('ticket-setup')
     .setDescription('Utwórz panel ticketów PLZONE')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
-
-  new SlashCommandBuilder()
-    .setName('ustaw-powitania')
-    .setDescription('Ustaw kanał powitań PLZONE')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
-    .addChannelOption(o =>
-      o.setName('kanal')
-        .setDescription('Wybierz kanał powitań')
-        .addChannelTypes(ChannelType.GuildText)
-        .setRequired(true))
 
 ].map(command => command.toJSON());
 
@@ -249,8 +217,7 @@ const commands = [
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
-    GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.GuildMembers
+    GatewayIntentBits.GuildMessages
   ]
 });
 
@@ -272,11 +239,13 @@ client.on(Events.MessageCreate, message => {
 
   const data = getUserData(message.guild.id, message.author.id);
 
+  // Każda wiadomość zwiększa licznik wiadomości
   data.messages += 1;
 
   const key = `${message.guild.id}-${message.author.id}`;
   const now = Date.now();
 
+  // XP tylko raz na 60 sekund
   if (
     !cooldowns.has(key) ||
     now - cooldowns.get(key) >= XP_COOLDOWN
@@ -309,51 +278,8 @@ client.on(Events.MessageCreate, message => {
     }
   }
 
+  // Zapis licznika wiadomości i XP
   saveXP();
-});
-
-// ======================================
-// SYSTEM POWITAŃ PLZONE
-// ======================================
-
-client.on(Events.GuildMemberAdd, async member => {
-  try {
-    const channelId = welcomeConfig[member.guild.id];
-
-    if (!channelId) return;
-
-    const channel = await member.guild.channels
-      .fetch(channelId)
-      .catch(() => null);
-
-    if (!channel || !channel.isTextBased()) return;
-
-    const embed = new EmbedBuilder()
-      .setColor(PURPLE)
-      .setTitle('💜 WITAJ NA PL ZONE!')
-      .setDescription(
-        `Siemka ${member}!\n\n` +
-        'Cieszymy się, że dołączyłeś/aś do naszej społeczności! 🎉\n\n' +
-        '📌 Zapoznaj się z regulaminem i baw się dobrze!\n\n' +
-        `👥 Jesteś naszym **${member.guild.memberCount}** członkiem!`
-      )
-      .setThumbnail(member.user.displayAvatarURL({ size: 256 }))
-      .setFooter({ text: 'PLZONE • Miło Cię widzieć!' })
-      .setTimestamp();
-
-    await channel.send({
-      content: `👋 Witamy ${member} na PL ZONE!`,
-      embeds: [embed],
-      allowedMentions: {
-        users: [member.id]
-      }
-    });
-
-    console.log(`Powitano użytkownika ${member.user.tag}!`);
-
-  } catch (error) {
-    console.error('Błąd systemu powitań:', error);
-  }
 });
 
 // ======================================
@@ -555,31 +481,6 @@ client.on(Events.InteractionCreate, async interaction => {
     const name = interaction.commandName;
 
     // ==================================
-    // USTAWIANIE POWITAŃ
-    // ==================================
-
-    if (name === 'ustaw-powitania') {
-      if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
-        return interaction.reply({
-          content: '❌ Nie masz uprawnień do ustawiania powitań!',
-          ephemeral: true
-        });
-      }
-
-      const channel = interaction.options.getChannel('kanal');
-
-      welcomeConfig[interaction.guildId] = channel.id;
-      saveWelcomeConfig();
-
-      return interaction.reply({
-        content:
-          `✅ Kanał powitań został ustawiony na ${channel}!\n\n` +
-          '💜 Od teraz PLZONE BOT będzie automatycznie witał nowych członków.',
-        ephemeral: true
-      });
-    }
-
-    // ==================================
     // POMOC
     // ==================================
 
@@ -627,12 +528,6 @@ client.on(Events.InteractionCreate, async interaction => {
               '`/ticket-setup` – tworzy panel ticketów.\n' +
               '`Otwórz ticket` – tworzy prywatne zgłoszenie.\n' +
               '`Zamknij ticket` – zamyka zgłoszenie.',
-            inline: false
-          },
-          {
-            name: '👋 SYSTEM POWITAŃ',
-            value:
-              '`/ustaw-powitania` – ustawia kanał automatycznych powitań.',
             inline: false
           },
           {
@@ -987,4 +882,3 @@ async function startBot() {
 }
 
 startBot().catch(console.error);
-
