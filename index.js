@@ -30,6 +30,7 @@ if (!TOKEN || !CLIENT_ID || !GUILD_ID) {
 
 const PURPLE = 0xA020F0;
 const XP_FILE = path.join(__dirname, 'xp-data.json');
+
 const XP_COOLDOWN = 60 * 1000;
 const XP_MIN = 5;
 const XP_MAX = 15;
@@ -43,12 +44,12 @@ if (fs.existsSync(XP_FILE)) {
   try {
     xpData = JSON.parse(fs.readFileSync(XP_FILE, 'utf8'));
   } catch (error) {
-    console.error('Nie udało się odczytać XP:', error);
+    console.error('Nie udało się odczytać danych:', error);
   }
 }
 
 // ======================================
-// SYSTEM XP - FUNKCJE
+// ZAPIS DANYCH
 // ======================================
 
 function saveXP() {
@@ -59,10 +60,19 @@ function getUserData(guildId, userId) {
   if (!xpData[guildId]) xpData[guildId] = {};
 
   if (!xpData[guildId][userId]) {
-    xpData[guildId][userId] = { xp: 0 };
+    xpData[guildId][userId] = {
+      xp: 0,
+      messages: 0
+    };
   }
 
-  return xpData[guildId][userId];
+  const data = xpData[guildId][userId];
+
+  // Zachowanie zgodności ze starymi zapisami XP
+  if (typeof data.xp !== 'number') data.xp = 0;
+  if (typeof data.messages !== 'number') data.messages = 0;
+
+  return data;
 }
 
 function getLevel(xp) {
@@ -190,6 +200,10 @@ const commands = [
         .setDescription('Wybrany użytkownik')),
 
   new SlashCommandBuilder()
+    .setName('topka')
+    .setDescription('TOP 10 najbardziej aktywnych osób na serwerze'),
+
+  new SlashCommandBuilder()
     .setName('ticket-setup')
     .setDescription('Utwórz panel ticketów PLZONE')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
@@ -217,50 +231,55 @@ client.once(Events.ClientReady, bot => {
 });
 
 // ======================================
-// SYSTEM XP
+// SYSTEM XP I LICZENIE WIADOMOŚCI
 // ======================================
 
 client.on(Events.MessageCreate, message => {
   if (!message.guild || message.author.bot) return;
 
+  const data = getUserData(message.guild.id, message.author.id);
+
+  // Każda wiadomość zwiększa licznik wiadomości
+  data.messages += 1;
+
   const key = `${message.guild.id}-${message.author.id}`;
   const now = Date.now();
 
+  // XP tylko raz na 60 sekund
   if (
-    cooldowns.has(key) &&
-    now - cooldowns.get(key) < XP_COOLDOWN
+    !cooldowns.has(key) ||
+    now - cooldowns.get(key) >= XP_COOLDOWN
   ) {
-    return;
+    cooldowns.set(key, now);
+
+    const oldLevel = getLevel(data.xp);
+
+    const earnedXP =
+      Math.floor(Math.random() * (XP_MAX - XP_MIN + 1)) + XP_MIN;
+
+    data.xp += earnedXP;
+
+    const newLevel = getLevel(data.xp);
+
+    if (newLevel > oldLevel) {
+      message.channel.send({
+        embeds: [
+          new EmbedBuilder()
+            .setColor(PURPLE)
+            .setTitle('🏆 NOWY POZIOM!')
+            .setDescription(
+              `Gratulacje ${message.author}!\n\n` +
+              `Awansujesz na **poziom ${newLevel}**! 💜`
+            )
+            .setFooter({ text: 'PLZONE • System poziomów' })
+            .setTimestamp()
+        ]
+      }).catch(console.error);
+    }
   }
 
-  cooldowns.set(key, now);
-
-  const data = getUserData(message.guild.id, message.author.id);
-  const oldLevel = getLevel(data.xp);
-
-  const earnedXP =
-    Math.floor(Math.random() * (XP_MAX - XP_MIN + 1)) + XP_MIN;
-
-  data.xp += earnedXP;
+  // Zapis licznika wiadomości i XP
   saveXP();
-
-  const newLevel = getLevel(data.xp);
-
-  if (newLevel > oldLevel) {
-    message.channel.send({
-      embeds: [
-        new EmbedBuilder()
-          .setColor(PURPLE)
-          .setTitle('🏆 NOWY POZIOM!')
-          .setDescription(
-            `Gratulacje ${message.author}!\n\n` +
-            `Awansujesz na **poziom ${newLevel}**! 💜`
-          )
-          .setFooter({ text: 'PLZONE • System poziomów' })
-          .setTimestamp()
-      ]
-    }).catch(console.error);
-  }
 });
 
 // ======================================
@@ -279,7 +298,6 @@ client.on(Events.InteractionCreate, async interaction => {
       interaction.customId === 'plzone_open_ticket'
     ) {
       const guild = interaction.guild;
-
       if (!guild) return;
 
       await interaction.deferReply({ ephemeral: true });
@@ -463,7 +481,7 @@ client.on(Events.InteractionCreate, async interaction => {
     const name = interaction.commandName;
 
     // ==================================
-    // POMOC - WSZYSTKIE KOMENDY
+    // POMOC
     // ==================================
 
     if (name === 'pomoc') {
@@ -478,39 +496,45 @@ client.on(Events.InteractionCreate, async interaction => {
           {
             name: '🛡️ MODERACJA',
             value:
-              '`/mute` – wycisza wybranego użytkownika na określoną liczbę minut.\n' +
-              '`/ban` – banuje wybranego użytkownika na serwerze.',
+              '`/mute` – wycisza użytkownika na określoną liczbę minut.\n' +
+              '`/ban` – banuje wybranego użytkownika.',
             inline: false
           },
           {
             name: '📢 OGŁOSZENIA I REKLAMY',
             value:
-              '`/reklama` – publikuje reklamę na serwerze.\n' +
-              '`/ogloszenie` – tworzy oficjalne ogłoszenie z tytułem i treścią.',
+              '`/reklama` – publikuje reklamę.\n' +
+              '`/ogloszenie` – tworzy oficjalne ogłoszenie.',
             inline: false
           },
           {
             name: '🏆 XP I POZIOMY',
             value:
-              '`/profil` – pokazuje profil XP użytkownika.\n' +
-              '`/ranking` – wyświetla TOP 10 użytkowników z największą liczbą XP.\n' +
-              '`/poziom` – pokazuje poziom wybranej osoby.\n' +
-              '`/xp` – pokazuje łączną liczbę XP wybranej osoby.',
+              '`/profil` – pokazuje profil XP.\n' +
+              '`/ranking` – ranking TOP 10 XP.\n' +
+              '`/poziom` – pokazuje poziom użytkownika.\n' +
+              '`/xp` – pokazuje łączną liczbę XP.',
+            inline: false
+          },
+          {
+            name: '💬 AKTYWNOŚĆ',
+            value:
+              '`/topka` – pokazuje TOP 10 osób z największą liczbą wiadomości.',
             inline: false
           },
           {
             name: '🎫 SYSTEM TICKETÓW',
             value:
-              '`/ticket-setup` – tworzy panel otwierania prywatnych ticketów.\n' +
-              '`Otwórz ticket` – przycisk do utworzenia zgłoszenia.\n' +
+              '`/ticket-setup` – tworzy panel ticketów.\n' +
+              '`Otwórz ticket` – tworzy prywatne zgłoszenie.\n' +
               '`Zamknij ticket` – zamyka zgłoszenie.',
             inline: false
           },
           {
             name: '🤖 INFORMACJE',
             value:
-              '`/info` – pokazuje podstawowe informacje o bocie.\n' +
-              '`/pomoc` – wyświetla tę listę komend.',
+              '`/info` – informacje o bocie.\n' +
+              '`/pomoc` – wyświetla listę komend.',
             inline: false
           }
         )
@@ -520,6 +544,72 @@ client.on(Events.InteractionCreate, async interaction => {
       return interaction.reply({
         embeds: [embed],
         ephemeral: true
+      });
+    }
+
+    // ==================================
+    // TOPKA WIADOMOŚCI - TOP 10
+    // ==================================
+
+    if (name === 'topka') {
+      const guildData = xpData[interaction.guildId] || {};
+
+      const ranking = Object.entries(guildData)
+        .filter(([, data]) => data.messages > 0)
+        .sort((a, b) => b[1].messages - a[1].messages)
+        .slice(0, 10);
+
+      if (ranking.length === 0) {
+        return interaction.reply({
+          content: '💬 Ranking wiadomości jest jeszcze pusty. Zacznijcie pisać na PL ZONE!',
+          ephemeral: true
+        });
+      }
+
+      const medals = ['🥇', '🥈', '🥉'];
+
+      const lines = await Promise.all(
+        ranking.map(async ([userId, data], index) => {
+          const member = await interaction.guild.members
+            .fetch(userId)
+            .catch(() => null);
+
+          const username = member
+            ? member.user.username
+            : `Użytkownik ${userId}`;
+
+          const place = medals[index] || `**${index + 1}.**`;
+
+          return (
+            `${place} **${username}**\n` +
+            `┗ 💬 **${data.messages.toLocaleString('pl-PL')}** wiadomości`
+          );
+        })
+      );
+
+      const totalMessages = Object.values(guildData)
+        .reduce((sum, data) => sum + (data.messages || 0), 0);
+
+      const embed = new EmbedBuilder()
+        .setColor(PURPLE)
+        .setTitle('💬 TOP 10 • NAJAKTYWNIEJSI PL ZONE')
+        .setDescription(
+          '━━━━━━━━━━━━━━━━━━━━\n' +
+          lines.join('\n\n') +
+          '\n━━━━━━━━━━━━━━━━━━━━'
+        )
+        .addFields({
+          name: '📊 Łączna liczba wiadomości',
+          value: `**${totalMessages.toLocaleString('pl-PL')}**`,
+          inline: false
+        })
+        .setFooter({
+          text: 'PLZONE • Ranking aktywności'
+        })
+        .setTimestamp();
+
+      return interaction.reply({
+        embeds: [embed]
       });
     }
 
@@ -639,7 +729,8 @@ client.on(Events.InteractionCreate, async interaction => {
           { name: '🏆 Poziom', value: `${level}`, inline: true },
           { name: '💎 Łączne XP', value: `${data.xp}`, inline: true },
           { name: '⭐ Do następnego poziomu', value: `${progress}/100`, inline: true },
-          { name: '📊 Postęp', value: `${makeBar(progress)}\n${progress}%`, inline: false }
+          { name: '📊 Postęp', value: `${makeBar(progress)}\n${progress}%`, inline: false },
+          { name: '💬 Wiadomości', value: `${data.messages}`, inline: true }
         )
         .setFooter({ text: 'PLZONE • System XP' });
 
@@ -673,7 +764,7 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 
     // ==================================
-    // RANKING
+    // RANKING XP
     // ==================================
 
     if (name === 'ranking') {
@@ -685,14 +776,20 @@ client.on(Events.InteractionCreate, async interaction => {
 
       if (ranking.length === 0) {
         return interaction.reply(
-          '📊 Ranking jest jeszcze pusty. Zacznij pisać na serwerze!'
+          '📊 Ranking XP jest jeszcze pusty. Zacznij pisać na serwerze!'
         );
       }
 
       const lines = await Promise.all(
         ranking.map(async ([userId, data], index) => {
-          const member = await interaction.guild.members.fetch(userId).catch(() => null);
-          const username = member ? member.user.username : `Użytkownik ${userId}`;
+          const member = await interaction.guild.members
+            .fetch(userId)
+            .catch(() => null);
+
+          const username = member
+            ? member.user.username
+            : `Użytkownik ${userId}`;
+
           const medals = ['🥇', '🥈', '🥉'];
 
           return `${medals[index] || `**${index + 1}.**`} **${username}** — poziom ${getLevel(data.xp)} • ${data.xp} XP`;
