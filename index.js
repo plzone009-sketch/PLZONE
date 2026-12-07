@@ -1,3 +1,4 @@
+
 const {
   Client,
   GatewayIntentBits,
@@ -9,6 +10,10 @@ const {
   EmbedBuilder
 } = require('discord.js');
 
+// ======================================
+// PLZONE BOT - USTAWIENIA
+// ======================================
+
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
 const GUILD_ID = process.env.GUILD_ID;
@@ -17,7 +22,13 @@ if (!TOKEN || !CLIENT_ID || !GUILD_ID) {
   throw new Error('Brakuje DISCORD_TOKEN, CLIENT_ID lub GUILD_ID!');
 }
 
+// ======================================
+// KOMENDY BOTA
+// ======================================
+
 const commands = [
+
+  // MUTE
   new SlashCommandBuilder()
     .setName('mute')
     .setDescription('Wycisz użytkownika')
@@ -35,6 +46,7 @@ const commands = [
       o.setName('powod')
         .setDescription('Powód wyciszenia')),
 
+  // BAN
   new SlashCommandBuilder()
     .setName('ban')
     .setDescription('Zbanuj użytkownika')
@@ -46,6 +58,7 @@ const commands = [
       o.setName('powod')
         .setDescription('Powód bana')),
 
+  // REKLAMA
   new SlashCommandBuilder()
     .setName('reklama')
     .setDescription('Wyślij reklamę na kanał')
@@ -54,6 +67,7 @@ const commands = [
         .setDescription('Treść reklamy')
         .setRequired(true)),
 
+  // OGLOSZENIE
   new SlashCommandBuilder()
     .setName('ogloszenie')
     .setDescription('Opublikuj oficjalne ogłoszenie PLZONE')
@@ -68,10 +82,16 @@ const commands = [
         .setMaxLength(4000)
         .setRequired(true)),
 
+  // INFO
   new SlashCommandBuilder()
     .setName('info')
     .setDescription('Informacje o PLZONE BOT')
+
 ].map(command => command.toJSON());
+
+// ======================================
+// URUCHOMIENIE BOTA
+// ======================================
 
 const client = new Client({
   intents: [GatewayIntentBits.Guilds]
@@ -81,12 +101,19 @@ client.once(Events.ClientReady, bot => {
   console.log(`PLZONE BOT działa jako ${bot.user.tag}!`);
 });
 
+// ======================================
+// OBSŁUGA KOMEND
+// ======================================
+
 client.on(Events.InteractionCreate, async interaction => {
+
   if (!interaction.isChatInputCommand()) return;
 
   try {
+
     const name = interaction.commandName;
 
+    // INFO
     if (name === 'info') {
       return interaction.reply({
         content: '💜 Jestem PLZONE BOT! Działam na serwerze PLZONE.',
@@ -94,10 +121,12 @@ client.on(Events.InteractionCreate, async interaction => {
       });
     }
 
+    // MUTE
     if (name === 'mute') {
+
       if (!interaction.memberPermissions.has(PermissionFlagsBits.ModerateMembers)) {
         return interaction.reply({
-          content: 'Nie masz uprawnień do wyciszania!',
+          content: '❌ Nie masz uprawnień do wyciszania!',
           ephemeral: true
         });
       }
@@ -115,10 +144,12 @@ client.on(Events.InteractionCreate, async interaction => {
       );
     }
 
+    // BAN
     if (name === 'ban') {
+
       if (!interaction.memberPermissions.has(PermissionFlagsBits.BanMembers)) {
         return interaction.reply({
-          content: 'Nie masz uprawnień do banowania!',
+          content: '❌ Nie masz uprawnień do banowania!',
           ephemeral: true
         });
       }
@@ -133,10 +164,12 @@ client.on(Events.InteractionCreate, async interaction => {
       );
     }
 
+    // REKLAMA
     if (name === 'reklama') {
+
       if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
         return interaction.reply({
-          content: 'Nie masz uprawnień do publikowania reklam!',
+          content: '❌ Nie masz uprawnień do publikowania reklam!',
           ephemeral: true
         });
       }
@@ -149,7 +182,9 @@ client.on(Events.InteractionCreate, async interaction => {
       });
     }
 
+    // OGLOSZENIE
     if (name === 'ogloszenie') {
+
       const member = await interaction.guild.members.fetch(interaction.user.id);
 
       const allowed = member.roles.cache.some(role =>
@@ -170,7 +205,9 @@ client.on(Events.InteractionCreate, async interaction => {
         .setColor(0xA020F0)
         .setTitle(`📢 ${title}`)
         .setDescription(text)
-        .setFooter({ text: 'PLZONE • Oficjalne ogłoszenie' })
+        .setFooter({
+          text: 'PLZONE • Oficjalne ogłoszenie'
+        })
         .setTimestamp();
 
       return interaction.reply({
@@ -180,6 +217,7 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 
   } catch (error) {
+
     console.error(error);
 
     const message = {
@@ -195,19 +233,25 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 });
 
+// ======================================
+// REJESTRACJA KOMEND
+// ======================================
+
 async function startBot() {
+
   const rest = new REST({ version: '10' }).setToken(TOKEN);
 
-const registered = await rest.put(
-  Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID),
-  { body: commands }
-);
+  const registered = await rest.put(
+    Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID),
+    { body: commands }
+  );
 
-console.log('ZAREJESTROWANE KOMENDY:');
-console.log(registered.map(c => c.name));
+  console.log('ZAREJESTROWANE KOMENDY:');
+  console.log(registered.map(c => c.name));
 
   await client.login(TOKEN);
 }
 
 startBot().catch(console.error);
+
 
