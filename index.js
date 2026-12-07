@@ -5,7 +5,8 @@ const {
   REST,
   Routes,
   SlashCommandBuilder,
-  PermissionFlagsBits
+  PermissionFlagsBits,
+  EmbedBuilder
 } = require('discord.js');
 
 const TOKEN = process.env.DISCORD_TOKEN;
@@ -54,6 +55,20 @@ const commands = [
         .setRequired(true)),
 
   new SlashCommandBuilder()
+    .setName('ogloszenie')
+    .setDescription('Opublikuj oficjalne ogłoszenie PLZONE')
+    .addStringOption(o =>
+      o.setName('tytul')
+        .setDescription('Tytuł ogłoszenia')
+        .setMaxLength(256)
+        .setRequired(true))
+    .addStringOption(o =>
+      o.setName('tresc')
+        .setDescription('Treść ogłoszenia')
+        .setMaxLength(4000)
+        .setRequired(true)),
+
+  new SlashCommandBuilder()
     .setName('info')
     .setDescription('Informacje o PLZONE BOT')
 ].map(command => command.toJSON());
@@ -81,7 +96,10 @@ client.on(Events.InteractionCreate, async interaction => {
 
     if (name === 'mute') {
       if (!interaction.memberPermissions.has(PermissionFlagsBits.ModerateMembers)) {
-        return interaction.reply({ content: 'Nie masz uprawnień do wyciszania!', ephemeral: true });
+        return interaction.reply({
+          content: 'Nie masz uprawnień do wyciszania!',
+          ephemeral: true
+        });
       }
 
       const user = interaction.options.getUser('uzytkownik');
@@ -92,12 +110,17 @@ client.on(Events.InteractionCreate, async interaction => {
 
       await member.timeout(minutes * 60 * 1000, reason);
 
-      return interaction.reply(`🔇 ${user.tag} został wyciszony na ${minutes} minut. Powód: ${reason}`);
+      return interaction.reply(
+        `🔇 ${user.tag} został wyciszony na ${minutes} minut. Powód: ${reason}`
+      );
     }
 
     if (name === 'ban') {
       if (!interaction.memberPermissions.has(PermissionFlagsBits.BanMembers)) {
-        return interaction.reply({ content: 'Nie masz uprawnień do banowania!', ephemeral: true });
+        return interaction.reply({
+          content: 'Nie masz uprawnień do banowania!',
+          ephemeral: true
+        });
       }
 
       const user = interaction.options.getUser('uzytkownik');
@@ -105,18 +128,53 @@ client.on(Events.InteractionCreate, async interaction => {
 
       await interaction.guild.members.ban(user.id, { reason });
 
-      return interaction.reply(`🔨 ${user.tag} został zbanowany. Powód: ${reason}`);
+      return interaction.reply(
+        `🔨 ${user.tag} został zbanowany. Powód: ${reason}`
+      );
     }
 
     if (name === 'reklama') {
       if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
-        return interaction.reply({ content: 'Nie masz uprawnień do publikowania reklam!', ephemeral: true });
+        return interaction.reply({
+          content: 'Nie masz uprawnień do publikowania reklam!',
+          ephemeral: true
+        });
       }
 
       const text = interaction.options.getString('tresc');
 
       return interaction.reply({
         content: `📢 **REKLAMA PLZONE**\n\n${text}`,
+        allowedMentions: { parse: [] }
+      });
+    }
+
+    if (name === 'ogloszenie') {
+      const member = await interaction.guild.members.fetch(interaction.user.id);
+
+      const allowed = member.roles.cache.some(role =>
+        role.name === 'Owner' || role.name === 'Co Owner'
+      );
+
+      if (!allowed) {
+        return interaction.reply({
+          content: '❌ Tylko Owner i Co Owner mogą publikować ogłoszenia!',
+          ephemeral: true
+        });
+      }
+
+      const title = interaction.options.getString('tytul');
+      const text = interaction.options.getString('tresc');
+
+      const announcement = new EmbedBuilder()
+        .setColor(0xA020F0)
+        .setTitle(`📢 ${title}`)
+        .setDescription(text)
+        .setFooter({ text: 'PLZONE • Oficjalne ogłoszenie' })
+        .setTimestamp();
+
+      return interaction.reply({
+        embeds: [announcement],
         allowedMentions: { parse: [] }
       });
     }
@@ -151,3 +209,4 @@ async function startBot() {
 }
 
 startBot().catch(console.error);
+
