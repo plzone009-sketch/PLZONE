@@ -29,7 +29,6 @@ if (!TOKEN || !CLIENT_ID || !GUILD_ID) {
 }
 
 const PURPLE = 0xA020F0;
-
 const XP_FILE = path.join(__dirname, 'xp-data.json');
 const XP_COOLDOWN = 60 * 1000;
 const XP_MIN = 5;
@@ -49,7 +48,7 @@ if (fs.existsSync(XP_FILE)) {
 }
 
 // ======================================
-// ZAPIS XP
+// SYSTEM XP - FUNKCJE
 // ======================================
 
 function saveXP() {
@@ -162,6 +161,10 @@ const commands = [
     .setDescription('Informacje o PLZONE BOT'),
 
   new SlashCommandBuilder()
+    .setName('pomoc')
+    .setDescription('Pokaż wszystkie komendy PLZONE BOTA'),
+
+  new SlashCommandBuilder()
     .setName('profil')
     .setDescription('Zobacz profil XP')
     .addUserOption(o =>
@@ -186,7 +189,6 @@ const commands = [
       o.setName('uzytkownik')
         .setDescription('Wybrany użytkownik')),
 
-  // SYSTEM TICKETÓW
   new SlashCommandBuilder()
     .setName('ticket-setup')
     .setDescription('Utwórz panel ticketów PLZONE')
@@ -281,10 +283,8 @@ client.on(Events.InteractionCreate, async interaction => {
       if (!guild) return;
 
       await interaction.deferReply({ ephemeral: true });
-
       await guild.channels.fetch();
 
-      // Sprawdzanie, czy użytkownik ma już otwarty ticket
       const existing = guild.channels.cache.find(channel =>
         channel.type === ChannelType.GuildText &&
         channel.topic === `PLZONE_TICKET:${interaction.user.id}`
@@ -296,7 +296,6 @@ client.on(Events.InteractionCreate, async interaction => {
         });
       }
 
-      // Kategoria ticketów
       let category = guild.channels.cache.find(channel =>
         channel.type === ChannelType.GuildCategory &&
         channel.name === '🎫 TICKETY'
@@ -309,7 +308,6 @@ client.on(Events.InteractionCreate, async interaction => {
         });
       }
 
-      // Pobieranie wszystkich 7 rang
       const supportRoles = getSupportRoles(guild);
 
       const permissions = [
@@ -338,7 +336,6 @@ client.on(Events.InteractionCreate, async interaction => {
         }
       ];
 
-      // Dostęp dla wszystkich rang administracji
       for (const role of supportRoles.values()) {
         permissions.push({
           id: role.id,
@@ -350,7 +347,6 @@ client.on(Events.InteractionCreate, async interaction => {
         });
       }
 
-      // Tworzenie kanału
       const safeName = interaction.user.username
         .toLowerCase()
         .replace(/[^a-z0-9-]/g, '')
@@ -364,7 +360,6 @@ client.on(Events.InteractionCreate, async interaction => {
         permissionOverwrites: permissions
       });
 
-      // Przycisk zamknięcia
       const closeRow = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId('plzone_close_ticket')
@@ -373,7 +368,6 @@ client.on(Events.InteractionCreate, async interaction => {
           .setStyle(ButtonStyle.Danger)
       );
 
-      // Lista rang do oznaczenia
       const roleMentions = supportRoles.map(role => role.toString());
 
       const ticketEmbed = new EmbedBuilder()
@@ -426,7 +420,6 @@ client.on(Events.InteractionCreate, async interaction => {
       }
 
       const ownerId = channel.topic.replace('PLZONE_TICKET:', '');
-
       const isOwner = interaction.user.id === ownerId;
 
       const canManage = interaction.memberPermissions?.has(
@@ -451,12 +444,10 @@ client.on(Events.InteractionCreate, async interaction => {
         ephemeral: true
       });
 
-      // Ukrycie kanału przed autorem
       await channel.permissionOverwrites.edit(ownerId, {
         ViewChannel: false
       });
 
-      // Zmiana nazwy i tematu, aby można było otworzyć nowy ticket
       await channel.setName(
         `zamkniety-${channel.name}`.slice(0, 100)
       );
@@ -467,15 +458,75 @@ client.on(Events.InteractionCreate, async interaction => {
       return;
     }
 
-    // ==================================
-    // KOMENDY SLASH
-    // ==================================
-
     if (!interaction.isChatInputCommand()) return;
 
     const name = interaction.commandName;
 
+    // ==================================
+    // POMOC - WSZYSTKIE KOMENDY
+    // ==================================
+
+    if (name === 'pomoc') {
+      const embed = new EmbedBuilder()
+        .setColor(PURPLE)
+        .setTitle('📚 POMOC • PLZONE BOT')
+        .setDescription(
+          'Witaj w centrum pomocy PLZONE BOT! 💜\n' +
+          'Poniżej znajdziesz wszystkie dostępne komendy i ich zastosowanie.'
+        )
+        .addFields(
+          {
+            name: '🛡️ MODERACJA',
+            value:
+              '`/mute` – wycisza wybranego użytkownika na określoną liczbę minut.\n' +
+              '`/ban` – banuje wybranego użytkownika na serwerze.',
+            inline: false
+          },
+          {
+            name: '📢 OGŁOSZENIA I REKLAMY',
+            value:
+              '`/reklama` – publikuje reklamę na serwerze.\n' +
+              '`/ogloszenie` – tworzy oficjalne ogłoszenie z tytułem i treścią.',
+            inline: false
+          },
+          {
+            name: '🏆 XP I POZIOMY',
+            value:
+              '`/profil` – pokazuje profil XP użytkownika.\n' +
+              '`/ranking` – wyświetla TOP 10 użytkowników z największą liczbą XP.\n' +
+              '`/poziom` – pokazuje poziom wybranej osoby.\n' +
+              '`/xp` – pokazuje łączną liczbę XP wybranej osoby.',
+            inline: false
+          },
+          {
+            name: '🎫 SYSTEM TICKETÓW',
+            value:
+              '`/ticket-setup` – tworzy panel otwierania prywatnych ticketów.\n' +
+              '`Otwórz ticket` – przycisk do utworzenia zgłoszenia.\n' +
+              '`Zamknij ticket` – zamyka zgłoszenie.',
+            inline: false
+          },
+          {
+            name: '🤖 INFORMACJE',
+            value:
+              '`/info` – pokazuje podstawowe informacje o bocie.\n' +
+              '`/pomoc` – wyświetla tę listę komend.',
+            inline: false
+          }
+        )
+        .setFooter({ text: 'PLZONE • Oficjalny BOT • Centrum pomocy' })
+        .setTimestamp();
+
+      return interaction.reply({
+        embeds: [embed],
+        ephemeral: true
+      });
+    }
+
+    // ==================================
     // INFO
+    // ==================================
+
     if (name === 'info') {
       return interaction.reply({
         content: '💜 Jestem PLZONE BOT! Działam na serwerze PLZONE.',
@@ -483,7 +534,10 @@ client.on(Events.InteractionCreate, async interaction => {
       });
     }
 
+    // ==================================
     // MUTE
+    // ==================================
+
     if (name === 'mute') {
       if (!interaction.memberPermissions.has(PermissionFlagsBits.ModerateMembers)) {
         return interaction.reply({
@@ -504,7 +558,10 @@ client.on(Events.InteractionCreate, async interaction => {
       );
     }
 
+    // ==================================
     // BAN
+    // ==================================
+
     if (name === 'ban') {
       if (!interaction.memberPermissions.has(PermissionFlagsBits.BanMembers)) {
         return interaction.reply({
@@ -523,7 +580,10 @@ client.on(Events.InteractionCreate, async interaction => {
       );
     }
 
+    // ==================================
     // REKLAMA
+    // ==================================
+
     if (name === 'reklama') {
       if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
         return interaction.reply({
@@ -540,7 +600,10 @@ client.on(Events.InteractionCreate, async interaction => {
       });
     }
 
+    // ==================================
     // OGŁOSZENIE
+    // ==================================
+
     if (name === 'ogloszenie') {
       const title = interaction.options.getString('tytul');
       const text = interaction.options.getString('tresc');
@@ -558,7 +621,10 @@ client.on(Events.InteractionCreate, async interaction => {
       });
     }
 
+    // ==================================
     // PROFIL
+    // ==================================
+
     if (name === 'profil') {
       const user = interaction.options.getUser('uzytkownik') || interaction.user;
       const data = getUserData(interaction.guildId, user.id);
@@ -580,7 +646,10 @@ client.on(Events.InteractionCreate, async interaction => {
       return interaction.reply({ embeds: [embed] });
     }
 
+    // ==================================
     // POZIOM
+    // ==================================
+
     if (name === 'poziom') {
       const user = interaction.options.getUser('uzytkownik') || interaction.user;
       const data = getUserData(interaction.guildId, user.id);
@@ -590,7 +659,10 @@ client.on(Events.InteractionCreate, async interaction => {
       );
     }
 
+    // ==================================
     // XP
+    // ==================================
+
     if (name === 'xp') {
       const user = interaction.options.getUser('uzytkownik') || interaction.user;
       const data = getUserData(interaction.guildId, user.id);
@@ -600,7 +672,10 @@ client.on(Events.InteractionCreate, async interaction => {
       );
     }
 
+    // ==================================
     // RANKING
+    // ==================================
+
     if (name === 'ranking') {
       const guildData = xpData[interaction.guildId] || {};
 
@@ -710,3 +785,4 @@ async function startBot() {
 }
 
 startBot().catch(console.error);
+
