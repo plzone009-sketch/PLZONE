@@ -105,7 +105,7 @@ client.once(Events.ClientReady, bot => {
         type: 0
       }
     ],
-    status: 'online'
+    status: 'idle'
   });
 
   console.log(`PLZONE BOT działa jako ${bot.user.tag}!`);
