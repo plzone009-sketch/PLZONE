@@ -101,11 +101,11 @@ client.once(Events.ClientReady, bot => {
   bot.user.setPresence({
     activities: [
       {
-        name: 'PLZONE • Oficjalny BOT',
+        name: '👀 Ogląda PLZONE',
         type: 0
       }
     ],
-    status: 'idle'
+    status: 'dnd'
   });
 
   console.log(`PLZONE BOT działa jako ${bot.user.tag}!`);
