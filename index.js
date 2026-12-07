@@ -198,12 +198,13 @@ client.on(Events.InteractionCreate, async interaction => {
 async function startBot() {
   const rest = new REST({ version: '10' }).setToken(TOKEN);
 
-  await rest.put(
-    Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID),
-    { body: commands }
-  );
+const registered = await rest.put(
+  Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID),
+  { body: commands }
+);
 
-  console.log('Komendy PLZONE zostały zarejestrowane!');
+console.log('ZAREJESTROWANE KOMENDY:');
+console.log(registered.map(c => c.name));
 
   await client.login(TOKEN);
 }
