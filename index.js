@@ -10,7 +10,7 @@ const {
 } = require('discord.js');
 
 // ======================================
-// PLZONE BOT - USTAWIENIA
+// USTAWIENIA
 // ======================================
 
 const TOKEN = process.env.DISCORD_TOKEN;
@@ -22,7 +22,7 @@ if (!TOKEN || !CLIENT_ID || !GUILD_ID) {
 }
 
 // ======================================
-// KOMENDY BOTA
+// KOMENDY
 // ======================================
 
 const commands = [
@@ -66,10 +66,10 @@ const commands = [
         .setDescription('Treść reklamy')
         .setRequired(true)),
 
-  // OGLOSZENIE
+  // OGLOSZENIE - DLA WSZYSTKICH
   new SlashCommandBuilder()
     .setName('ogloszenie')
-    .setDescription('Opublikuj oficjalne ogłoszenie PLZONE')
+    .setDescription('Opublikuj ogłoszenie PLZONE')
     .addStringOption(o =>
       o.setName('tytul')
         .setDescription('Tytuł ogłoszenia')
@@ -89,7 +89,7 @@ const commands = [
 ].map(command => command.toJSON());
 
 // ======================================
-// URUCHOMIENIE BOTA
+// KLIENT DISCORD
 // ======================================
 
 const client = new Client({
@@ -101,7 +101,7 @@ client.once(Events.ClientReady, bot => {
 });
 
 // ======================================
-// OBSŁUGA KOMEND
+// OBSLUGA KOMEND
 // ======================================
 
 client.on(Events.InteractionCreate, async interaction => {
@@ -181,21 +181,8 @@ client.on(Events.InteractionCreate, async interaction => {
       });
     }
 
-    // OGLOSZENIE
+    // OGLOSZENIE - KAZDY MOZE UZYWAC
     if (name === 'ogloszenie') {
-
-      const member = await interaction.guild.members.fetch(interaction.user.id);
-
-      const allowed = member.roles.cache.some(role =>
-        role.name === 'Owner' || role.name === 'Co Owner'
-      );
-
-      if (!allowed) {
-        return interaction.reply({
-          content: '❌ Tylko Owner i Co Owner mogą publikować ogłoszenia!',
-          ephemeral: true
-        });
-      }
 
       const title = interaction.options.getString('tytul');
       const text = interaction.options.getString('tresc');
@@ -252,5 +239,3 @@ async function startBot() {
 }
 
 startBot().catch(console.error);
-
-
