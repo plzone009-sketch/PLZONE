@@ -97,6 +97,17 @@ const client = new Client({
 });
 
 client.once(Events.ClientReady, bot => {
+
+  bot.user.setPresence({
+    activities: [
+      {
+        name: 'PLZONE • Oficjalny BOT',
+        type: 0
+      }
+    ],
+    status: 'online'
+  });
+
   console.log(`PLZONE BOT działa jako ${bot.user.tag}!`);
 });
 
