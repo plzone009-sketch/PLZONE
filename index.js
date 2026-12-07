@@ -6,7 +6,11 @@ const {
   Routes,
   SlashCommandBuilder,
   PermissionFlagsBits,
-  EmbedBuilder
+  EmbedBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ChannelType
 } = require('discord.js');
 
 const fs = require('node:fs');
@@ -24,11 +28,14 @@ if (!TOKEN || !CLIENT_ID || !GUILD_ID) {
   throw new Error('Brakuje DISCORD_TOKEN, CLIENT_ID lub GUILD_ID!');
 }
 
+const PURPLE = 0xA020F0;
+
 const XP_FILE = path.join(__dirname, 'xp-data.json');
 const XP_COOLDOWN = 60 * 1000;
 const XP_MIN = 5;
 const XP_MAX = 15;
 const XP_PER_LEVEL = 100;
+
 const cooldowns = new Map();
 
 let xpData = {};
@@ -41,15 +48,21 @@ if (fs.existsSync(XP_FILE)) {
   }
 }
 
+// ======================================
+// ZAPIS XP
+// ======================================
+
 function saveXP() {
   fs.writeFileSync(XP_FILE, JSON.stringify(xpData, null, 2));
 }
 
 function getUserData(guildId, userId) {
   if (!xpData[guildId]) xpData[guildId] = {};
+
   if (!xpData[guildId][userId]) {
     xpData[guildId][userId] = { xp: 0 };
   }
+
   return xpData[guildId][userId];
 }
 
@@ -64,6 +77,28 @@ function getProgress(xp) {
 function makeBar(progress) {
   const filled = Math.floor(progress / 10);
   return '🟪'.repeat(filled) + '⬛'.repeat(10 - filled);
+}
+
+// ======================================
+// RANGI OBSŁUGUJĄCE TICKETY
+// ======================================
+
+function getSupportRoles(guild) {
+  const supportNames = [
+    'owner',
+    'co owner',
+    'technik',
+    'plzone developer',
+    'head administrator',
+    'administrator',
+    'moderator'
+  ];
+
+  return guild.roles.cache.filter(role => {
+    const roleName = role.name.toLowerCase();
+
+    return supportNames.some(name => roleName.includes(name));
+  });
 }
 
 // ======================================
@@ -149,7 +184,13 @@ const commands = [
     .setDescription('Sprawdź swoje XP')
     .addUserOption(o =>
       o.setName('uzytkownik')
-        .setDescription('Wybrany użytkownik'))
+        .setDescription('Wybrany użytkownik')),
+
+  // SYSTEM TICKETÓW
+  new SlashCommandBuilder()
+    .setName('ticket-setup')
+    .setDescription('Utwórz panel ticketów PLZONE')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
 
 ].map(command => command.toJSON());
 
@@ -183,7 +224,10 @@ client.on(Events.MessageCreate, message => {
   const key = `${message.guild.id}-${message.author.id}`;
   const now = Date.now();
 
-  if (cooldowns.has(key) && now - cooldowns.get(key) < XP_COOLDOWN) {
+  if (
+    cooldowns.has(key) &&
+    now - cooldowns.get(key) < XP_COOLDOWN
+  ) {
     return;
   }
 
@@ -204,7 +248,7 @@ client.on(Events.MessageCreate, message => {
     message.channel.send({
       embeds: [
         new EmbedBuilder()
-          .setColor(0xA020F0)
+          .setColor(PURPLE)
           .setTitle('🏆 NOWY POZIOM!')
           .setDescription(
             `Gratulacje ${message.author}!\n\n` +
@@ -218,13 +262,217 @@ client.on(Events.MessageCreate, message => {
 });
 
 // ======================================
-// OBSŁUGA KOMEND
+// OBSŁUGA INTERAKCJI
 // ======================================
 
 client.on(Events.InteractionCreate, async interaction => {
-  if (!interaction.isChatInputCommand()) return;
-
   try {
+
+    // ==================================
+    // OTWIERANIE TICKETA
+    // ==================================
+
+    if (
+      interaction.isButton() &&
+      interaction.customId === 'plzone_open_ticket'
+    ) {
+      const guild = interaction.guild;
+
+      if (!guild) return;
+
+      await interaction.deferReply({ ephemeral: true });
+
+      await guild.channels.fetch();
+
+      // Sprawdzanie, czy użytkownik ma już otwarty ticket
+      const existing = guild.channels.cache.find(channel =>
+        channel.type === ChannelType.GuildText &&
+        channel.topic === `PLZONE_TICKET:${interaction.user.id}`
+      );
+
+      if (existing) {
+        return interaction.editReply({
+          content: `❌ Masz już otwarty ticket: ${existing}`
+        });
+      }
+
+      // Kategoria ticketów
+      let category = guild.channels.cache.find(channel =>
+        channel.type === ChannelType.GuildCategory &&
+        channel.name === '🎫 TICKETY'
+      );
+
+      if (!category) {
+        category = await guild.channels.create({
+          name: '🎫 TICKETY',
+          type: ChannelType.GuildCategory
+        });
+      }
+
+      // Pobieranie wszystkich 7 rang
+      const supportRoles = getSupportRoles(guild);
+
+      const permissions = [
+        {
+          id: guild.roles.everyone.id,
+          deny: [PermissionFlagsBits.ViewChannel]
+        },
+        {
+          id: interaction.user.id,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory,
+            PermissionFlagsBits.AttachFiles
+          ]
+        },
+        {
+          id: client.user.id,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory,
+            PermissionFlagsBits.ManageChannels,
+            PermissionFlagsBits.ManageMessages
+          ]
+        }
+      ];
+
+      // Dostęp dla wszystkich rang administracji
+      for (const role of supportRoles.values()) {
+        permissions.push({
+          id: role.id,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory
+          ]
+        });
+      }
+
+      // Tworzenie kanału
+      const safeName = interaction.user.username
+        .toLowerCase()
+        .replace(/[^a-z0-9-]/g, '')
+        .slice(0, 70) || 'uzytkownik';
+
+      const ticketChannel = await guild.channels.create({
+        name: `ticket-${safeName}`,
+        type: ChannelType.GuildText,
+        parent: category.id,
+        topic: `PLZONE_TICKET:${interaction.user.id}`,
+        permissionOverwrites: permissions
+      });
+
+      // Przycisk zamknięcia
+      const closeRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('plzone_close_ticket')
+          .setLabel('Zamknij ticket')
+          .setEmoji('🔒')
+          .setStyle(ButtonStyle.Danger)
+      );
+
+      // Lista rang do oznaczenia
+      const roleMentions = supportRoles.map(role => role.toString());
+
+      const ticketEmbed = new EmbedBuilder()
+        .setColor(PURPLE)
+        .setTitle('🎫 TICKET PLZONE')
+        .setDescription(
+          `Witaj ${interaction.user}!\n\n` +
+          'Opisz tutaj swój problem lub pytanie.\n' +
+          'Administracja postara się jak najszybciej pomóc.\n\n' +
+          '🔒 Gdy sprawa zostanie rozwiązana, kliknij przycisk zamykania.'
+        )
+        .setFooter({ text: 'PLZONE • Centrum Pomocy' })
+        .setTimestamp();
+
+      await ticketChannel.send({
+        content: `${interaction.user} ${roleMentions.join(' ')}`,
+        embeds: [ticketEmbed],
+        components: [closeRow],
+        allowedMentions: {
+          users: [interaction.user.id],
+          roles: supportRoles.map(role => role.id)
+        }
+      });
+
+      return interaction.editReply({
+        content: `✅ Twój ticket został utworzony: ${ticketChannel}`
+      });
+    }
+
+    // ==================================
+    // ZAMYKANIE TICKETA
+    // ==================================
+
+    if (
+      interaction.isButton() &&
+      interaction.customId === 'plzone_close_ticket'
+    ) {
+      const channel = interaction.channel;
+      const guild = interaction.guild;
+
+      if (
+        !guild ||
+        !channel ||
+        !channel.topic?.startsWith('PLZONE_TICKET:')
+      ) {
+        return interaction.reply({
+          content: '❌ To nie jest otwarty ticket.',
+          ephemeral: true
+        });
+      }
+
+      const ownerId = channel.topic.replace('PLZONE_TICKET:', '');
+
+      const isOwner = interaction.user.id === ownerId;
+
+      const canManage = interaction.memberPermissions?.has(
+        PermissionFlagsBits.ManageChannels
+      );
+
+      const supportRoles = getSupportRoles(guild);
+
+      const isSupport = supportRoles.some(role =>
+        interaction.member.roles.cache.has(role.id)
+      );
+
+      if (!isOwner && !canManage && !isSupport) {
+        return interaction.reply({
+          content: '❌ Nie masz uprawnień do zamknięcia tego ticketu.',
+          ephemeral: true
+        });
+      }
+
+      await interaction.reply({
+        content: '🔒 Ticket został zamknięty.',
+        ephemeral: true
+      });
+
+      // Ukrycie kanału przed autorem
+      await channel.permissionOverwrites.edit(ownerId, {
+        ViewChannel: false
+      });
+
+      // Zmiana nazwy i tematu, aby można było otworzyć nowy ticket
+      await channel.setName(
+        `zamkniety-${channel.name}`.slice(0, 100)
+      );
+
+      await channel.setTopic(`PLZONE_CLOSED_TICKET:${ownerId}`);
+
+      console.log(`Zamknięto ticket: ${channel.name}`);
+      return;
+    }
+
+    // ==================================
+    // KOMENDY SLASH
+    // ==================================
+
+    if (!interaction.isChatInputCommand()) return;
+
     const name = interaction.commandName;
 
     // INFO
@@ -270,7 +518,9 @@ client.on(Events.InteractionCreate, async interaction => {
 
       await interaction.guild.members.ban(user.id, { reason });
 
-      return interaction.reply(`🔨 ${user.tag} został zbanowany. Powód: ${reason}`);
+      return interaction.reply(
+        `🔨 ${user.tag} został zbanowany. Powód: ${reason}`
+      );
     }
 
     // REKLAMA
@@ -296,7 +546,7 @@ client.on(Events.InteractionCreate, async interaction => {
       const text = interaction.options.getString('tresc');
 
       const embed = new EmbedBuilder()
-        .setColor(0xA020F0)
+        .setColor(PURPLE)
         .setTitle(`📢 ${title}`)
         .setDescription(text)
         .setFooter({ text: 'PLZONE • Oficjalne ogłoszenie' })
@@ -316,7 +566,7 @@ client.on(Events.InteractionCreate, async interaction => {
       const progress = getProgress(data.xp);
 
       const embed = new EmbedBuilder()
-        .setColor(0xA020F0)
+        .setColor(PURPLE)
         .setTitle(`👤 PROFIL PLZONE • ${user.username}`)
         .setThumbnail(user.displayAvatarURL())
         .addFields(
@@ -359,7 +609,9 @@ client.on(Events.InteractionCreate, async interaction => {
         .slice(0, 10);
 
       if (ranking.length === 0) {
-        return interaction.reply('📊 Ranking jest jeszcze pusty. Zacznij pisać na serwerze!');
+        return interaction.reply(
+          '📊 Ranking jest jeszcze pusty. Zacznij pisać na serwerze!'
+        );
       }
 
       const lines = await Promise.all(
@@ -373,7 +625,7 @@ client.on(Events.InteractionCreate, async interaction => {
       );
 
       const embed = new EmbedBuilder()
-        .setColor(0xA020F0)
+        .setColor(PURPLE)
         .setTitle('🏆 RANKING PLZONE')
         .setDescription(lines.join('\n'))
         .setFooter({ text: 'PLZONE • TOP 10 użytkowników' })
@@ -382,8 +634,49 @@ client.on(Events.InteractionCreate, async interaction => {
       return interaction.reply({ embeds: [embed] });
     }
 
+    // ==================================
+    // PANEL TICKETÓW
+    // ==================================
+
+    if (name === 'ticket-setup') {
+      if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
+        return interaction.reply({
+          content: '❌ Nie masz uprawnień do tworzenia panelu ticketów!',
+          ephemeral: true
+        });
+      }
+
+      const embed = new EmbedBuilder()
+        .setColor(PURPLE)
+        .setTitle('🎫 CENTRUM POMOCY PL ZONE')
+        .setDescription(
+          'Masz problem lub potrzebujesz pomocy?\n\n' +
+          'Kliknij przycisk poniżej, aby otworzyć prywatny ticket.\n\n' +
+          '🔒 Zgłoszenie będzie widoczne dla Ciebie i obsługi serwera.'
+        )
+        .setFooter({ text: 'PLZONE • Centrum Pomocy' });
+
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('plzone_open_ticket')
+          .setLabel('Otwórz ticket')
+          .setEmoji('🎫')
+          .setStyle(ButtonStyle.Primary)
+      );
+
+      await interaction.channel.send({
+        embeds: [embed],
+        components: [row]
+      });
+
+      return interaction.reply({
+        content: '✅ Panel ticketów został utworzony!',
+        ephemeral: true
+      });
+    }
+
   } catch (error) {
-    console.error('Błąd komendy:', error);
+    console.error('Błąd interakcji:', error);
 
     const message = {
       content: '❌ Wystąpił błąd podczas wykonywania komendy.',
@@ -391,9 +684,9 @@ client.on(Events.InteractionCreate, async interaction => {
     };
 
     if (interaction.replied || interaction.deferred) {
-      await interaction.followUp(message);
+      await interaction.followUp(message).catch(() => {});
     } else {
-      await interaction.reply(message);
+      await interaction.reply(message).catch(() => {});
     }
   }
 });
@@ -417,4 +710,3 @@ async function startBot() {
 }
 
 startBot().catch(console.error);
-
