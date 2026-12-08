@@ -30,6 +30,7 @@ if (!TOKEN || !CLIENT_ID || !GUILD_ID) {
 
 const PURPLE = 0xA020F0;
 const XP_FILE = path.join(__dirname, 'xp-data.json');
+const LEVEL_FILE = path.join(__dirname, 'level-config.json');
 
 const XP_COOLDOWN = 60 * 1000;
 const XP_MIN = 5;
@@ -39,12 +40,23 @@ const XP_PER_LEVEL = 100;
 const cooldowns = new Map();
 
 let xpData = {};
+let levelConfig = {};
 
+// Wczytywanie danych XP
 if (fs.existsSync(XP_FILE)) {
   try {
     xpData = JSON.parse(fs.readFileSync(XP_FILE, 'utf8'));
   } catch (error) {
     console.error('Nie udało się odczytać danych:', error);
+  }
+}
+
+// Wczytywanie ustawień kanału poziomów
+if (fs.existsSync(LEVEL_FILE)) {
+  try {
+    levelConfig = JSON.parse(fs.readFileSync(LEVEL_FILE, 'utf8'));
+  } catch (error) {
+    console.error('Błąd ustawień kanału poziomów:', error);
   }
 }
 
@@ -54,6 +66,10 @@ if (fs.existsSync(XP_FILE)) {
 
 function saveXP() {
   fs.writeFileSync(XP_FILE, JSON.stringify(xpData, null, 2));
+}
+
+function saveLevelConfig() {
+  fs.writeFileSync(LEVEL_FILE, JSON.stringify(levelConfig, null, 2));
 }
 
 function getUserData(guildId, userId) {
@@ -68,7 +84,6 @@ function getUserData(guildId, userId) {
 
   const data = xpData[guildId][userId];
 
-  // Zachowanie zgodności ze starymi zapisami XP
   if (typeof data.xp !== 'number') data.xp = 0;
   if (typeof data.messages !== 'number') data.messages = 0;
 
@@ -206,7 +221,18 @@ const commands = [
   new SlashCommandBuilder()
     .setName('ticket-setup')
     .setDescription('Utwórz panel ticketów PLZONE')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
+
+  // NOWA KOMENDA - USTAWIANIE KANAŁU POZIOMÓW
+  new SlashCommandBuilder()
+    .setName('ustaw-poziomy')
+    .setDescription('Ustaw kanał powiadomień o nowych poziomach')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addChannelOption(o =>
+      o.setName('kanal')
+        .setDescription('Wybierz kanał poziomów')
+        .addChannelTypes(ChannelType.GuildText)
+        .setRequired(true))
 
 ].map(command => command.toJSON());
 
@@ -234,7 +260,7 @@ client.once(Events.ClientReady, bot => {
 // SYSTEM XP I LICZENIE WIADOMOŚCI
 // ======================================
 
-client.on(Events.MessageCreate, message => {
+client.on(Events.MessageCreate, async message => {
   if (!message.guild || message.author.bot) return;
 
   const data = getUserData(message.guild.id, message.author.id);
@@ -261,20 +287,35 @@ client.on(Events.MessageCreate, message => {
 
     const newLevel = getLevel(data.xp);
 
+    // NOWY POZIOM - WYSYŁANIE NA WYBRANY KANAŁ
     if (newLevel > oldLevel) {
-      message.channel.send({
-        embeds: [
-          new EmbedBuilder()
-            .setColor(PURPLE)
-            .setTitle('🏆 NOWY POZIOM!')
-            .setDescription(
-              `Gratulacje ${message.author}!\n\n` +
-              `Awansujesz na **poziom ${newLevel}**! 💜`
-            )
-            .setFooter({ text: 'PLZONE • System poziomów' })
-            .setTimestamp()
-        ]
-      }).catch(console.error);
+      const levelChannelId = levelConfig[message.guild.id];
+
+      if (levelChannelId) {
+        const levelChannel = await message.guild.channels
+          .fetch(levelChannelId)
+          .catch(() => null);
+
+        if (levelChannel && levelChannel.isTextBased()) {
+          await levelChannel.send({
+            embeds: [
+              new EmbedBuilder()
+                .setColor(PURPLE)
+                .setTitle('🏆 NOWY POZIOM!')
+                .setThumbnail(message.author.displayAvatarURL())
+                .setDescription(
+                  `Gratulacje ${message.author}!\n\n` +
+                  `Awansujesz na **poziom ${newLevel}**! 💜`
+                )
+                .setFooter({ text: 'PLZONE • System poziomów' })
+                .setTimestamp()
+            ],
+            allowedMentions: {
+              users: [message.author.id]
+            }
+          }).catch(console.error);
+        }
+      }
     }
   }
 
@@ -481,6 +522,29 @@ client.on(Events.InteractionCreate, async interaction => {
     const name = interaction.commandName;
 
     // ==================================
+    // USTAWIANIE KANAŁU POZIOMÓW
+    // ==================================
+
+    if (name === 'ustaw-poziomy') {
+      if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
+        return interaction.reply({
+          content: '❌ Nie masz uprawnień do ustawiania kanału poziomów!',
+          ephemeral: true
+        });
+      }
+
+      const channel = interaction.options.getChannel('kanal');
+
+      levelConfig[interaction.guildId] = channel.id;
+      saveLevelConfig();
+
+      return interaction.reply({
+        content: `✅ Powiadomienia o nowych poziomach będą wysyłane na ${channel}!`,
+        ephemeral: true
+      });
+    }
+
+    // ==================================
     // POMOC
     // ==================================
 
@@ -513,7 +577,8 @@ client.on(Events.InteractionCreate, async interaction => {
               '`/profil` – pokazuje profil XP.\n' +
               '`/ranking` – ranking TOP 10 XP.\n' +
               '`/poziom` – pokazuje poziom użytkownika.\n' +
-              '`/xp` – pokazuje łączną liczbę XP.',
+              '`/xp` – pokazuje łączną liczbę XP.\n' +
+              '`/ustaw-poziomy` – ustawia kanał powiadomień o awansach.',
             inline: false
           },
           {
@@ -882,3 +947,4 @@ async function startBot() {
 }
 
 startBot().catch(console.error);
+
