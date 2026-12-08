@@ -32,6 +32,10 @@ const PURPLE = 0xA020F0;
 const XP_FILE = path.join(__dirname, 'xp-data.json');
 const LEVEL_FILE = path.join(__dirname, 'level-config.json');
 
+// AUTOMATYCZNA DZIENNA TOPKA
+const DAILY_TOP_FILE = path.join(__dirname, 'daily-topka.json');
+const DAILY_TOP_CHANNEL = '✧・topka-wiadomości';
+
 const XP_COOLDOWN = 60 * 1000;
 const XP_MIN = 5;
 const XP_MAX = 15;
@@ -41,6 +45,12 @@ const cooldowns = new Map();
 
 let xpData = {};
 let levelConfig = {};
+
+let dailyTopData = {
+  users: {},
+  lastPublishedDate: null,
+  lastResetDate: null
+};
 
 // Wczytywanie danych XP
 if (fs.existsSync(XP_FILE)) {
@@ -60,6 +70,18 @@ if (fs.existsSync(LEVEL_FILE)) {
   }
 }
 
+// Wczytywanie dziennej TOPKI
+if (fs.existsSync(DAILY_TOP_FILE)) {
+  try {
+    dailyTopData = {
+      ...dailyTopData,
+      ...JSON.parse(fs.readFileSync(DAILY_TOP_FILE, 'utf8'))
+    };
+  } catch (error) {
+    console.error('Błąd odczytu dziennej TOPKI:', error);
+  }
+}
+
 // ======================================
 // ZAPIS DANYCH
 // ======================================
@@ -70,6 +92,13 @@ function saveXP() {
 
 function saveLevelConfig() {
   fs.writeFileSync(LEVEL_FILE, JSON.stringify(levelConfig, null, 2));
+}
+
+function saveDailyTop() {
+  fs.writeFileSync(
+    DAILY_TOP_FILE,
+    JSON.stringify(dailyTopData, null, 2)
+  );
 }
 
 function getUserData(guildId, userId) {
@@ -101,6 +130,162 @@ function getProgress(xp) {
 function makeBar(progress) {
   const filled = Math.floor(progress / 10);
   return '🟪'.repeat(filled) + '⬛'.repeat(10 - filled);
+}
+
+// ======================================
+// AUTOMATYCZNA DZIENNA TOPKA
+// ======================================
+
+// Pobieranie daty i godziny według polskiej strefy czasowej
+function getPolishTime() {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Warsaw',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(new Date());
+
+  const value = type =>
+    parts.find(part => part.type === type).value;
+
+  return {
+    date: `${value('year')}-${value('month')}-${value('day')}`,
+    hour: Number(value('hour')),
+    minute: Number(value('minute'))
+  };
+}
+
+// Publikowanie dziennej TOP 10
+async function publishDailyTop() {
+  const guild = client.guilds.cache.get(GUILD_ID);
+
+  if (!guild) {
+    console.error('Nie znaleziono serwera PLZONE.');
+    return false;
+  }
+
+  await guild.channels.fetch();
+
+  const channel = guild.channels.cache.find(
+    ch =>
+      ch.name === DAILY_TOP_CHANNEL &&
+      ch.type === ChannelType.GuildText
+  );
+
+  if (!channel) {
+    console.error(`Nie znaleziono kanału #${DAILY_TOP_CHANNEL}`);
+    return false;
+  }
+
+  const ranking = Object.entries(dailyTopData.users)
+    .filter(([, messages]) => messages > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10);
+
+  const totalMessages = Object.values(dailyTopData.users)
+    .reduce((sum, messages) => sum + messages, 0);
+
+  const medals = ['🥇', '🥈', '🥉'];
+
+  let description = '';
+
+  for (let i = 0; i < ranking.length; i++) {
+    const [userId, messages] = ranking[i];
+
+    const member = await guild.members
+      .fetch(userId)
+      .catch(() => null);
+
+    const username = member
+      ? member.user.username
+      : `Użytkownik ${userId}`;
+
+    const place = medals[i] || `**${i + 1}.**`;
+
+    description +=
+      `${place} **${username}**\n` +
+      `┗ 💬 **${messages.toLocaleString('pl-PL')}** wiadomości\n\n`;
+  }
+
+  if (!description) {
+    description = 'Dzisiaj nikt nie napisał wiadomości.';
+  }
+
+  const embed = new EmbedBuilder()
+    .setColor(PURPLE)
+    .setTitle('💬 TOP 10 • NAJAKTYWNIEJSI PL ZONE')
+    .setDescription(
+      '━━━━━━━━━━━━━━━━━━━━\n' +
+      description +
+      '━━━━━━━━━━━━━━━━━━━━'
+    )
+    .addFields({
+      name: '📊 Łączna liczba wiadomości',
+      value: `**${totalMessages.toLocaleString('pl-PL')}**`,
+      inline: false
+    })
+    .setFooter({
+      text: 'PLZONE • Ranking aktywności • Dzienna TOP 10'
+    })
+    .setTimestamp();
+
+  // Bot wysyła nową wiadomość. Nie usuwa poprzednich rankingów.
+  await channel.send({ embeds: [embed] });
+
+  console.log('Dzienna TOP 10 została opublikowana!');
+  return true;
+}
+
+// Automatyczny harmonogram
+let dailyTopCheckRunning = false;
+
+function startDailyTopScheduler() {
+  console.log('Uruchomiono harmonogram dziennej TOPKI.');
+
+  setInterval(async () => {
+    if (dailyTopCheckRunning) return;
+
+    dailyTopCheckRunning = true;
+
+    try {
+      const time = getPolishTime();
+
+      // 00:00 - publikacja rankingu
+      if (
+        time.hour === 0 &&
+        time.minute === 0 &&
+        dailyTopData.lastPublishedDate !== time.date
+      ) {
+        const published = await publishDailyTop();
+
+        if (published) {
+          dailyTopData.lastPublishedDate = time.date;
+          saveDailyTop();
+        }
+      }
+
+      // 00:01 - reset dziennego licznika
+      if (
+        time.hour === 0 &&
+        time.minute === 1 &&
+        dailyTopData.lastResetDate !== time.date
+      ) {
+        dailyTopData.users = {};
+        dailyTopData.lastResetDate = time.date;
+
+        saveDailyTop();
+
+        console.log('Dzienny licznik TOPKI został wyzerowany!');
+      }
+    } catch (error) {
+      console.error('Błąd automatycznej TOPKI:', error);
+    } finally {
+      dailyTopCheckRunning = false;
+    }
+  }, 5000);
 }
 
 // ======================================
@@ -223,7 +408,6 @@ const commands = [
     .setDescription('Utwórz panel ticketów PLZONE')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
 
-  // NOWA KOMENDA - USTAWIANIE KANAŁU POZIOMÓW
   new SlashCommandBuilder()
     .setName('ustaw-poziomy')
     .setDescription('Ustaw kanał powiadomień o nowych poziomach')
@@ -254,6 +438,9 @@ client.once(Events.ClientReady, bot => {
   });
 
   console.log(`PLZONE BOT działa jako ${bot.user.tag}!`);
+
+  // Uruchomienie automatycznej TOPKI
+  startDailyTopScheduler();
 });
 
 // ======================================
@@ -265,8 +452,16 @@ client.on(Events.MessageCreate, async message => {
 
   const data = getUserData(message.guild.id, message.author.id);
 
-  // Każda wiadomość zwiększa licznik wiadomości
+  // Każda wiadomość zwiększa dotychczasowy licznik
   data.messages += 1;
+
+  // Nowy licznik wiadomości do dziennej TOPKI
+  if (!dailyTopData.users[message.author.id]) {
+    dailyTopData.users[message.author.id] = 0;
+  }
+
+  dailyTopData.users[message.author.id] += 1;
+  saveDailyTop();
 
   const key = `${message.guild.id}-${message.author.id}`;
   const now = Date.now();
@@ -584,7 +779,8 @@ client.on(Events.InteractionCreate, async interaction => {
           {
             name: '💬 AKTYWNOŚĆ',
             value:
-              '`/topka` – pokazuje TOP 10 osób z największą liczbą wiadomości.',
+              '`/topka` – pokazuje TOP 10 osób z największą liczbą wiadomości.\n' +
+              'Automatyczna TOP 10 – codziennie o 00:00 na #✧・topka-wiadomości.',
             inline: false
           },
           {
@@ -915,15 +1111,15 @@ client.on(Events.InteractionCreate, async interaction => {
   } catch (error) {
     console.error('Błąd interakcji:', error);
 
-    const message = {
+    const errorMessage = {
       content: '❌ Wystąpił błąd podczas wykonywania komendy.',
       ephemeral: true
     };
 
     if (interaction.replied || interaction.deferred) {
-      await interaction.followUp(message).catch(() => {});
+      await interaction.followUp(errorMessage).catch(() => {});
     } else {
-      await interaction.reply(message).catch(() => {});
+      await interaction.reply(errorMessage).catch(() => {});
     }
   }
 });
@@ -947,4 +1143,3 @@ async function startBot() {
 }
 
 startBot().catch(console.error);
-
