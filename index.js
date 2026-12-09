@@ -31,10 +31,7 @@ if (!TOKEN || !CLIENT_ID || !GUILD_ID) {
 const PURPLE = 0xA020F0;
 const XP_FILE = path.join(__dirname, 'xp-data.json');
 const LEVEL_FILE = path.join(__dirname, 'level-config.json');
-
-// AUTOMATYCZNA DZIENNA TOPKA
 const DAILY_TOP_FILE = path.join(__dirname, 'daily-topka.json');
-const DAILY_TOP_CHANNEL = '✧・topka-wiadomości';
 
 const XP_COOLDOWN = 60 * 1000;
 const XP_MIN = 5;
@@ -48,20 +45,23 @@ let levelConfig = {};
 
 let dailyTopData = {
   users: {},
+  channelId: null,
   lastPublishedDate: null,
   lastResetDate: null
 };
 
-// Wczytywanie danych XP
+// ======================================
+// WCZYTYWANIE DANYCH
+// ======================================
+
 if (fs.existsSync(XP_FILE)) {
   try {
     xpData = JSON.parse(fs.readFileSync(XP_FILE, 'utf8'));
   } catch (error) {
-    console.error('Nie udało się odczytać danych:', error);
+    console.error('Nie udało się odczytać danych XP:', error);
   }
 }
 
-// Wczytywanie ustawień kanału poziomów
 if (fs.existsSync(LEVEL_FILE)) {
   try {
     levelConfig = JSON.parse(fs.readFileSync(LEVEL_FILE, 'utf8'));
@@ -70,7 +70,6 @@ if (fs.existsSync(LEVEL_FILE)) {
   }
 }
 
-// Wczytywanie dziennej TOPKI
 if (fs.existsSync(DAILY_TOP_FILE)) {
   try {
     dailyTopData = {
@@ -133,10 +132,9 @@ function makeBar(progress) {
 }
 
 // ======================================
-// AUTOMATYCZNA DZIENNA TOPKA
+// DZIENNA TOPKA - CZAS POLSKI
 // ======================================
 
-// Pobieranie daty i godziny według polskiej strefy czasowej
 function getPolishTime() {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Europe/Warsaw',
@@ -158,7 +156,10 @@ function getPolishTime() {
   };
 }
 
-// Publikowanie dziennej TOP 10
+// ======================================
+// PUBLIKOWANIE DZIENNEJ TOPKI
+// ======================================
+
 async function publishDailyTop() {
   const guild = client.guilds.cache.get(GUILD_ID);
 
@@ -167,25 +168,29 @@ async function publishDailyTop() {
     return false;
   }
 
-  await guild.channels.fetch();
-
-  const channel = guild.channels.cache.find(
-    ch =>
-      ch.name === DAILY_TOP_CHANNEL &&
-      ch.type === ChannelType.GuildText
-  );
-
-  if (!channel) {
-    console.error(`Nie znaleziono kanału #${DAILY_TOP_CHANNEL}`);
+  if (!dailyTopData.channelId) {
+    console.error('Nie ustawiono kanału dziennej TOPKI!');
     return false;
   }
 
-  const ranking = Object.entries(dailyTopData.users)
+  const channel = await guild.channels
+    .fetch(dailyTopData.channelId)
+    .catch(() => null);
+
+  if (!channel || channel.type !== ChannelType.GuildText) {
+    console.error('Nie znaleziono ustawionego kanału TOPKI.');
+    return false;
+  }
+
+  // Kopia statystyk do opublikowania
+  const snapshot = { ...dailyTopData.users };
+
+  const ranking = Object.entries(snapshot)
     .filter(([, messages]) => messages > 0)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 10);
 
-  const totalMessages = Object.values(dailyTopData.users)
+  const totalMessages = Object.values(snapshot)
     .reduce((sum, messages) => sum + messages, 0);
 
   const medals = ['🥇', '🥈', '🥉'];
@@ -232,18 +237,38 @@ async function publishDailyTop() {
     })
     .setTimestamp();
 
-  // Bot wysyła nową wiadomość. Nie usuwa poprzednich rankingów.
-  await channel.send({ embeds: [embed] });
+  try {
+    // Wysłanie nowego rankingu
+    await channel.send({ embeds: [embed] });
 
-  console.log('Dzienna TOP 10 została opublikowana!');
-  return true;
+    console.log('Dzienna TOP 10 została opublikowana!');
+
+    return true;
+  } catch (error) {
+    console.error('Nie udało się wysłać TOPKI:', error);
+    return false;
+  }
 }
 
-// Automatyczny harmonogram
+// ======================================
+// RESET DZIENNEJ TOPKI
+// ======================================
+
+function resetDailyTop() {
+  dailyTopData.users = {};
+  saveDailyTop();
+
+  console.log('Dzienny licznik TOPKI został wyzerowany!');
+}
+
+// ======================================
+// AUTOMATYCZNY HARMONOGRAM
+// ======================================
+
 let dailyTopCheckRunning = false;
 
 function startDailyTopScheduler() {
-  console.log('Uruchomiono harmonogram dziennej TOPKI.');
+  console.log('Uruchomiono automatyczną TOPKĘ PLZONE.');
 
   setInterval(async () => {
     if (dailyTopCheckRunning) return;
@@ -253,10 +278,10 @@ function startDailyTopScheduler() {
     try {
       const time = getPolishTime();
 
-      // 00:00 - publikacja rankingu
+      // 00:00 - publikacja TOPKI
+      // Jeśli bot był chwilowo offline, spróbuje opublikować po uruchomieniu.
       if (
         time.hour === 0 &&
-        time.minute === 0 &&
         dailyTopData.lastPublishedDate !== time.date
       ) {
         const published = await publishDailyTop();
@@ -267,24 +292,25 @@ function startDailyTopScheduler() {
         }
       }
 
-      // 00:01 - reset dziennego licznika
+      // 00:01 lub później - reset dopiero po udanej publikacji
       if (
         time.hour === 0 &&
-        time.minute === 1 &&
+        time.minute >= 1 &&
+        dailyTopData.lastPublishedDate === time.date &&
         dailyTopData.lastResetDate !== time.date
       ) {
-        dailyTopData.users = {};
+        resetDailyTop();
+
         dailyTopData.lastResetDate = time.date;
-
         saveDailyTop();
-
-        console.log('Dzienny licznik TOPKI został wyzerowany!');
       }
+
     } catch (error) {
-      console.error('Błąd automatycznej TOPKI:', error);
+      console.error('Błąd harmonogramu TOPKI:', error);
     } finally {
       dailyTopCheckRunning = false;
     }
+
   }, 5000);
 }
 
@@ -404,6 +430,16 @@ const commands = [
     .setDescription('TOP 10 najbardziej aktywnych osób na serwerze'),
 
   new SlashCommandBuilder()
+    .setName('ustaw-topke')
+    .setDescription('Ustaw kanał automatycznej dziennej TOPKI')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addChannelOption(o =>
+      o.setName('kanal')
+        .setDescription('Wybierz kanał, na którym ma być TOPKA')
+        .addChannelTypes(ChannelType.GuildText)
+        .setRequired(true)),
+
+  new SlashCommandBuilder()
     .setName('ticket-setup')
     .setDescription('Utwórz panel ticketów PLZONE')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
@@ -439,7 +475,7 @@ client.once(Events.ClientReady, bot => {
 
   console.log(`PLZONE BOT działa jako ${bot.user.tag}!`);
 
-  // Uruchomienie automatycznej TOPKI
+  // Uruchomienie harmonogramu bez restartowania bota
   startDailyTopScheduler();
 });
 
@@ -452,10 +488,10 @@ client.on(Events.MessageCreate, async message => {
 
   const data = getUserData(message.guild.id, message.author.id);
 
-  // Każda wiadomość zwiększa dotychczasowy licznik
+  // Dotychczasowy licznik wszystkich wiadomości
   data.messages += 1;
 
-  // Nowy licznik wiadomości do dziennej TOPKI
+  // Dzienny licznik wiadomości TOPKI
   if (!dailyTopData.users[message.author.id]) {
     dailyTopData.users[message.author.id] = 0;
   }
@@ -514,7 +550,6 @@ client.on(Events.MessageCreate, async message => {
     }
   }
 
-  // Zapis licznika wiadomości i XP
   saveXP();
 });
 
@@ -717,6 +752,29 @@ client.on(Events.InteractionCreate, async interaction => {
     const name = interaction.commandName;
 
     // ==================================
+    // USTAWIANIE KANAŁU DZIENNEJ TOPKI
+    // ==================================
+
+    if (name === 'ustaw-topke') {
+      if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
+        return interaction.reply({
+          content: '❌ Nie masz uprawnień do ustawiania TOPKI!',
+          ephemeral: true
+        });
+      }
+
+      const channel = interaction.options.getChannel('kanal');
+
+      dailyTopData.channelId = channel.id;
+      saveDailyTop();
+
+      return interaction.reply({
+        content: `✅ Automatyczna dzienna TOPKA będzie publikowana na kanale ${channel}!`,
+        ephemeral: true
+      });
+    }
+
+    // ==================================
     // USTAWIANIE KANAŁU POZIOMÓW
     // ==================================
 
@@ -779,8 +837,9 @@ client.on(Events.InteractionCreate, async interaction => {
           {
             name: '💬 AKTYWNOŚĆ',
             value:
-              '`/topka` – pokazuje TOP 10 osób z największą liczbą wiadomości.\n' +
-              'Automatyczna TOP 10 – codziennie o 00:00 na #✧・topka-wiadomości.',
+              '`/topka` – pokazuje dotychczasową TOP 10 wiadomości.\n' +
+              '`/ustaw-topke` – wybiera kanał automatycznej dziennej TOPKI.\n' +
+              'Automatyczna TOPKA publikuje się codziennie o 00:00.',
             inline: false
           },
           {
@@ -809,7 +868,7 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 
     // ==================================
-    // TOPKA WIADOMOŚCI - TOP 10
+    // TOPKA WIADOMOŚCI - DOTYCHCZASOWA
     // ==================================
 
     if (name === 'topka') {
